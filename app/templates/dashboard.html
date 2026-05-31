@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>System Monitoring Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel-2: #1f2937;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at top left, #1e3a8a 0, transparent 30%), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 32px clamp(16px, 4vw, 48px) 16px;
+    }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 4rem); }
+    p { color: var(--muted); margin: 0; }
+    main { padding: 16px clamp(16px, 4vw, 48px) 48px; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card, .chart-card, .gpu-card {
+      background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 20px;
+      box-shadow: 0 18px 45px rgba(0,0,0,0.25);
+    }
+    .card { padding: 20px; }
+    .card h2 { margin: 0 0 12px; color: var(--muted); font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    .value { font-size: 2.4rem; font-weight: 800; }
+    .details { margin-top: 8px; color: var(--muted); line-height: 1.5; }
+    .bar { height: 10px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin-top: 16px; }
+    .fill { height: 100%; width: 0; background: var(--good); transition: width 0.3s ease, background 0.3s ease; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .chart-card { padding: 20px; min-height: 340px; }
+    .gpu-card { padding: 20px; margin-top: 16px; }
+    .gpu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
+    .pill { background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.25); border-radius: 14px; padding: 14px; }
+    .footer { margin-top: 16px; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>System Monitoring Dashboard</h1>
+    <p>Real-time CPU, RAM, Disk, and GPU monitoring using Python + FastAPI.</p>
+  </header>
+  <main>
+    <section class="cards">
+      <article class="card"><h2>CPU</h2><div class="value" id="cpuValue">--%</div><div class="details" id="cpuDetails">Loading...</div><div class="bar"><div class="fill" id="cpuBar"></div></div></article>
+      <article class="card"><h2>RAM</h2><div class="value" id="ramValue">--%</div><div class="details" id="ramDetails">Loading...</div><div class="bar"><div class="fill" id="ramBar"></div></div></article>
+      <article class="card"><h2>Disk</h2><div class="value" id="diskValue">--%</div><div class="details" id="diskDetails">Loading...</div><div class="bar"><div class="fill" id="diskBar"></div></div></article>
+      <article class="card"><h2>GPU</h2><div class="value" id="gpuValue">--</div><div class="details" id="gpuDetails">Loading...</div><div class="bar"><div class="fill" id="gpuBar"></div></div></article>
+    </section>
+
+    <section class="charts">
+      <article class="chart-card"><canvas id="usageChart"></canvas></article>
+      <article class="chart-card"><canvas id="memoryChart"></canvas></article>
+    </section>
+
+    <section class="gpu-card">
+      <h2>GPU Details</h2>
+      <div id="gpuGrid" class="gpu-grid"></div>
+      <div class="footer">Updated every 2 seconds. If GPU is empty, nvidia-smi is not available on this system.</div>
+    </section>
+  </main>
+
+  <script>
+    const maxPoints = 30;
+    const labels = [];
+    const cpuSeries = [];
+    const ramSeries = [];
+    const diskSeries = [];
+    const gpuSeries = [];
+
+    const chartOptions = {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: { min: 0, max: 100, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.08)' } },
+        x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.04)' } }
+      },
+      plugins: { legend: { labels: { color: '#e5e7eb' } } }
+    };
+
+    const usageChart = new Chart(document.getElementById('usageChart'), {
+      type: 'line',
+      data: { labels, datasets: [
+        { label: 'CPU %', data: cpuSeries, borderColor: '#38bdf8', tension: 0.35 },
+        { label: 'RAM %', data: ramSeries, borderColor: '#a78bfa', tension: 0.35 },
+        { label: 'Disk %', data: diskSeries, borderColor: '#22c55e', tension: 0.35 },
+        { label: 'GPU %', data: gpuSeries, borderColor: '#f59e0b', tension: 0.35 }
+      ]},
+      options: chartOptions
+    });
+
+    const memoryChart = new Chart(document.getElementById('memoryChart'), {
+      type: 'bar',
+      data: { labels: ['RAM Used', 'RAM Free', 'Disk Used', 'Disk Free'], datasets: [{ label: 'GB', data: [0,0,0,0], backgroundColor: ['#a78bfa', '#334155', '#22c55e', '#334155'] }] },
+      options: { ...chartOptions, scales: { ...chartOptions.scales, y: { beginAtZero: true, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.08)' } } } }
+    });
+
+    function colorFor(value) {
+      if (value >= 85) return '#ef4444';
+      if (value >= 70) return '#f59e0b';
+      return '#22c55e';
+    }
+
+    function setCard(prefix, percent, details) {
+      document.getElementById(prefix + 'Value').textContent = `${percent}%`;
+      document.getElementById(prefix + 'Details').textContent = details;
+      const bar = document.getElementById(prefix + 'Bar');
+      bar.style.width = `${percent}%`;
+      bar.style.background = colorFor(percent);
+    }
+
+    async function refreshMetrics() {
+      const response = await fetch('/api/metrics');
+      const data = await response.json();
+      const gpu = data.gpu[0];
+      const gpuPercent = gpu?.utilization_percent ?? 0;
+
+      setCard('cpu', data.cpu.percent, `${data.cpu.cores_physical} physical cores / ${data.cpu.cores_logical} logical cores`);
+      setCard('ram', data.ram.percent, `${data.ram.used_gb} GB used / ${data.ram.total_gb} GB total`);
+      setCard('disk', data.disk.percent, `${data.disk.used_gb} GB used / ${data.disk.total_gb} GB total`);
+      setCard('gpu', gpu ? gpuPercent : 0, gpu ? `${gpu.name} · ${gpu.temperature_c ?? '--'}°C · ${gpu.memory_percent ?? '--'}% VRAM` : 'No GPU metrics available');
+
+      const time = new Date(data.timestamp).toLocaleTimeString();
+      labels.push(time);
+      cpuSeries.push(data.cpu.percent);
+      ramSeries.push(data.ram.percent);
+      diskSeries.push(data.disk.percent);
+      gpuSeries.push(gpuPercent);
+      while (labels.length > maxPoints) { labels.shift(); cpuSeries.shift(); ramSeries.shift(); diskSeries.shift(); gpuSeries.shift(); }
+      usageChart.update('none');
+
+      memoryChart.data.datasets[0].data = [data.ram.used_gb, data.ram.available_gb, data.disk.used_gb, data.disk.free_gb];
+      memoryChart.update('none');
+
+      document.getElementById('gpuGrid').innerHTML = data.gpu.length ? data.gpu.map(g => `
+        <div class="pill">
+          <strong>${g.name}</strong><br>
+          Usage: ${g.utilization_percent ?? '--'}%<br>
+          Temp: ${g.temperature_c ?? '--'}°C<br>
+          Power: ${g.power_draw_w ?? '--'} W<br>
+          VRAM: ${g.memory_used_mb ?? '--'} / ${g.memory_total_mb ?? '--'} MB
+        </div>`).join('') : '<div class="pill">No NVIDIA GPU data found. The dashboard still monitors CPU, RAM, and Disk.</div>';
+    }
+
+    refreshMetrics();
+    setInterval(refreshMetrics, 2000);
+  </script>
+</body>
+</html>
